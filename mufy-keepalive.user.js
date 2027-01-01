@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iOS 后台保活 · chat.mufy.ai
 // @namespace    local.keepalive.mufy
-// @version      4.0
+// @version      4.1
 // @description  轻量播放器 + 静音保活 + 备忘录 + 回顶回底。可拖悬浮球、可导入本机音频、进度条可拖动、被抢音频焦点自动重试
 // @match        https://chat.mufy.ai/*
 // @match        https://*.mufy.ai/*
@@ -1040,7 +1040,11 @@
               'display:flex;align-items:center;justify-content:center;color:' + SUB + ';font-size:14px;' +
               'flex:none;">−</span>' +
           '</div>' +
-          '<div style="font-size:10px;color:' + SUB + ';margin-top:6px;">点文字可编辑 · 长按可删除</div>' +
+          '<div style="display:flex;align-items:center;gap:8px;margin-top:6px;">' +
+            '<span style="font-size:10px;color:' + SUB + ';">点文字可编辑 · 长按可删除</span>' +
+            '<span class="ka-ncopy" style="margin-left:auto;font-size:10.5px;color:' + INK + ';' +
+              'padding:3px 9px;border-radius:8px;background:' + SOFT + ';">复制全文</span>' +
+          '</div>' +
         '</div>';
       }
       return '<div class="ka-nrow" data-nid="' + n.id + '" style="display:flex;align-items:center;gap:8px;' +
@@ -1051,6 +1055,36 @@
           'display:flex;align-items:center;justify-content:center;color:' + SUB + ';font-size:14px;flex:none;">+</span>' +
         '</div>';
     }).join('');
+  }
+
+  function copyNote(n, chip) {
+    var text = String(n.text || '');
+    function done() {
+      chip.textContent = '已复制';
+      chip.style.color = GREEN;
+      setTimeout(function () {
+        if (chip && chip.isConnected) { chip.textContent = '复制全文'; chip.style.color = INK; }
+      }, 1200);
+    }
+    function fallback() {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        Object.assign(ta.style, { position: 'fixed', left: '0', top: '0', opacity: '0', zIndex: 1 });
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
+      } catch (e) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(fallback);
+    } else {
+      fallback();
+    }
   }
 
   noteAdd.addEventListener('click', function () {
@@ -1072,6 +1106,7 @@
     var n = findNote(row.dataset.nid);
     if (!n) return;
 
+    if (t.classList.contains('ka-ncopy')) { copyNote(n, t); return; }
     if (t.classList.contains('ka-ndcancel')) { pendingDel = null; renderNotes(); return; }
     if (t.classList.contains('ka-ndok')) {
       app.notes = app.notes.filter(function (x) { return x.id !== n.id; });
