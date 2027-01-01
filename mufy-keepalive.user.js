@@ -8,8 +8,8 @@
 // @grant        none
 // @run-at       document-idle
 // @noframes
-// @updateURL    https://raw.githubusercontent.com/wanjiu770-ship-it/mufy-keepalive/main/mufy-keepalive.user.js
-// @downloadURL  https://raw.githubusercontent.com/wanjiu770-ship-it/mufy-keepalive/main/mufy-keepalive.user.js
+// @updateURL    https://wanjiu770-ship-it.github.io/mufy-keepalive/mufy-keepalive.user.js
+// @downloadURL  https://wanjiu770-ship-it.github.io/mufy-keepalive/mufy-keepalive.user.js
 // ==/UserScript==
 
 /*
