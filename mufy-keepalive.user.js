@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         iOS 后台保活 · chat.mufy.ai（歌单版）
 // @namespace    local.keepalive.mufy
-// @version      3.2
+// @version      3.3
 // @description  在 chat.mufy.ai 上挂一个一直在播放的音频：可自建歌单、可导入手机本地音频；歌单留空时播放近乎无声的音频保活；悬浮球可拖动
 // @match        https://chat.mufy.ai/*
 // @match        https://*.mufy.ai/*
@@ -60,6 +60,7 @@
   const SILENT_SRC = makeSilentWavDataUri(2, 8000, CONFIG.silentAmplitude);
 
   // ---------- 本地音频库（IndexedDB） ----------
+  const memFiles = Object.create(null);   // 浏览器不给存时的兜底（仅本次有效）
   let dbPromise = null;
   function openDB() {
     if (dbPromise) return dbPromise;
@@ -97,6 +98,11 @@
       tx.oncomplete = () => res();
       tx.onerror = () => rej(tx.error);
     }));
+  }
+  function getFileBlob(id) {
+    return idbGet(id)
+      .then(rec => (rec && rec.blob) ? rec.blob : (memFiles[id] || null))
+      .catch(() => memFiles[id] || null);
   }
 
   // ---------- 状态 ----------
@@ -230,8 +236,9 @@
       <div id="ka-plus" style="flex:1;height:34px;border-radius:11px;display:flex;align-items:center;
         justify-content:center;border:1px solid ${LINE};background:rgba(255,255,255,.05);
         font-size:12.5px;font-weight:500;">＋ 添加链接</div>
-      <div id="ka-file" style="flex:1;height:34px;border-radius:11px;display:flex;align-items:center;
-        justify-content:center;border:1px solid rgba(120,230,173,.32);background:${ACCENT_DIM};
+      <div id="ka-file" style="position:relative;overflow:hidden;flex:1;height:34px;border-radius:11px;
+        display:flex;align-items:center;justify-content:center;
+        border:1px solid rgba(120,230,173,.32);background:${ACCENT_DIM};
         color:${ACCENT};font-size:12.5px;font-weight:500;">⤓ 导入文件</div>
     </div>
 
@@ -260,12 +267,17 @@
   const dotTop = panel.querySelector('#ka-dot');
   const closeBtn = panel.querySelector('#ka-close');
 
+  // 文件选择器：透明覆盖在按钮上，直接点=直接触发原生选择器（不靠 JS 转发）
+  // 不写 accept 属性，iOS 才会给出「浏览 / 选取文件」入口；写了 audio/* 常常只剩照片
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
-  fileInput.accept = 'audio/*';
   fileInput.multiple = true;
   fileInput.setAttribute('data-ka', 'file-input');
-  fileInput.style.display = 'none';
+  Object.assign(fileInput.style, {
+    position: 'absolute', left: '0', top: '0', width: '100%', height: '100%',
+    opacity: '0', cursor: 'pointer', zIndex: '5', margin: '0', padding: '0', border: '0'
+  });
+  fileBtn.appendChild(fileInput);
 
   if (window.__kaFake) { fakeCb.checked = true; delete window.__kaFake; }
 
@@ -273,7 +285,7 @@
     if (!document.body) return;
     if (!btn.isConnected) document.body.appendChild(btn);
     if (!panel.isConnected) document.body.appendChild(panel);
-    if (!fileInput.isConnected) document.body.appendChild(fileInput);
+    if (!fileInput.isConnected) fileBtn.appendChild(fileInput);
   }
   mount();
   restoreFabPos();
@@ -419,10 +431,10 @@
     idx = i; musicOn = true;
     const t = tracks[i];
     if (t.kind === 'file') {
-      idbGet(t.id).then(rec => {
-        if (!rec || !rec.blob) { setStatus('本地文件丢了，重新导入一次', false); return; }
+      getFileBlob(t.id).then(blob => {
+        if (!blob) { setStatus('本地文件丢了，重新导入一次', false); return; }
         if (curObjUrl) { try { URL.revokeObjectURL(curObjUrl); } catch (e) {} }
-        curObjUrl = URL.createObjectURL(rec.blob);
+        curObjUrl = URL.createObjectURL(blob);
         startPlayback(curObjUrl, t.name || '本地音频');
       }).catch(err => setStatus('读取本地文件失败：' + err.message, false));
     } else {
@@ -488,18 +500,30 @@
   function importFiles(fileList) {
     const list = Array.from(fileList || []).filter(f =>
       /^audio\//i.test(f.type) || /\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(f.name));
-    if (!list.length) { setStatus('没识别到音频文件', false); return; }
+    if (list.length && list.length < Array.from(fileList).length) {
+      setStatus(`收到 ${fileList.length} 个，其中 ${list.length} 个是音频`, false);
+    }
+    if (!list.length) {
+      const names = Array.from(fileList || []).map(f => `${f.name}(${f.type || '无类型'})`).slice(0, 2).join('、');
+      setStatus('选到了但不像音频：' + (names || '空'), false);
+      return;
+    }
     let added = 0;
     const tasks = list.map(f => {
       const id = 'f' + Date.now() + Math.random().toString(36).slice(2, 7);
       return idbPut({ id, name: f.name, blob: f }).then(() => {
         tracks.push({ kind: 'file', id, name: f.name.replace(/\.[^.]+$/, '') });
         added++;
-      }).catch(() => {});
+      }).catch(() => {
+        // 浏览器不给存（隐私模式 / 配额），先放进内存，本次能听、刷新会丢
+        memFiles[id] = f;
+        tracks.push({ kind: 'file', id, name: f.name.replace(/\.[^.]+$/, '') });
+        added++;
+      });
     });
     Promise.all(tasks).then(() => {
       save(); renderList();
-      setStatus(added ? `已导入 ${added} 首本地音频` : '导入失败（可能是存储空间不足）', added > 0);
+      setStatus(added ? `已导入 ${added} 首，点曲目播放` : '导入失败', added > 0);
     });
   }
 
@@ -521,8 +545,14 @@
   });
 
   plusBtn.addEventListener('click', () => addTracks(addEl.value));
-  fileBtn.addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', () => { importFiles(fileInput.files); fileInput.value = ''; });
+  // fileBtn 上盖着一个透明 input，点击直接落到原生选择器，不再用 JS 转发
+  fileInput.addEventListener('change', () => {
+    const fs = fileInput.files;
+    if (!fs || !fs.length) { setStatus('没选到文件', false); return; }
+    try { console.log('[keepalive] picked', Array.from(fs).map(f => f.name + ' / ' + (f.type || 'no-type'))); } catch (e) {}
+    importFiles(fs);
+    fileInput.value = '';
+  });
   silentBtn.addEventListener('click', () => playSilent());
   stopBtn.addEventListener('click', () => stopAll());
   closeBtn.addEventListener('click', () => { panel.style.display = 'none'; });
